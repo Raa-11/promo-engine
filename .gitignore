@@ -1,0 +1,34 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary
+*.test
+
+# Output of the go coverage tool
+*.out
+
+# Go workspace file
+go.work
+
+# Logs
+data/logs/*
+!data/logs/.gitkeep
+*.log
+
+# Environment & Config
+.env
+.env.local
+config.yml
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+coverage
+coverage.html

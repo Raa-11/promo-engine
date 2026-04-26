@@ -1,0 +1,634 @@
+openapi: "3.0.3"
+info:
+  title: Promo Engine
+  description: Voucher management service. Supports creating, claiming, and redeeming discount vouchers with flat and percentage discount types.
+  version: "1.0.0"
+
+servers:
+  - url: http://localhost:8080
+    description: Local
+
+tags:
+  - name: Vouchers
+
+paths:
+  /api/v1/vouchers:
+    post:
+      tags: [Vouchers]
+      summary: Create a voucher
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateVoucherRequest'
+            examples:
+              flat:
+                summary: Flat discount
+                value:
+                  code: DISKON50K
+                  discount_type: flat
+                  discount_value: 50000
+                  max_uses: 100
+                  expires_at: "2026-12-31T23:59:59Z"
+                  min_transaction_amount: 200000
+              percent:
+                summary: Percent discount
+                value:
+                  code: HEMAT10
+                  discount_type: percent
+                  discount_value: 10
+                  max_uses: 50
+                  expires_at: "2026-12-31T23:59:59Z"
+                  min_transaction_amount: 100000
+      responses:
+        "201":
+          description: Voucher created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/CreateVoucherResponse'
+              example:
+                code: 201
+                message: success
+                data:
+                  code: DISKON50K
+                  discount_type: flat
+                  discount_value: 50000
+                  max_uses: 100
+                  expires_at: "2026-12-31T23:59:59Z"
+                  min_transaction_amount: 200000
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "409":
+          $ref: '#/components/responses/Conflict'
+        "422":
+          $ref: '#/components/responses/UnprocessableEntity'
+        "500":
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/vouchers/report/summary:
+    get:
+      tags: [Vouchers]
+      summary: Voucher performance report
+      description: Returns aggregated stats for all vouchers. Backed by a single SQL aggregation query — no N+1 queries.
+      responses:
+        "200":
+          description: Summary report
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/VoucherSummary'
+              example:
+                code: 200
+                message: success
+                data:
+                  - code: DISKON50K
+                    total_claims: 80
+                    total_redemptions: 55
+                    total_discount_granted: 2750000
+                    avg_transaction_amount: 350000
+                  - code: HEMAT10
+                    total_claims: 10
+                    total_redemptions: 0
+                    total_discount_granted: 0
+                    avg_transaction_amount: 0
+        "500":
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/vouchers/{code}:
+    get:
+      tags: [Vouchers]
+      summary: Get voucher detail
+      parameters:
+        - $ref: '#/components/parameters/VoucherCode'
+      responses:
+        "200":
+          description: Voucher detail
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/Voucher'
+              example:
+                code: 200
+                message: success
+                data:
+                  id: 1
+                  code: DISKON50K
+                  discount_type: flat
+                  discount_value: 50000
+                  max_uses: 100
+                  claim_count: 42
+                  remaining: 58
+                  expires_at: "2026-12-31T23:59:59Z"
+                  min_transaction_amount: 200000
+                  created_at: "2026-04-26T10:00:00Z"
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "500":
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/vouchers/{code}/claim:
+    post:
+      tags: [Vouchers]
+      summary: Claim a voucher
+      description: |
+        Rate-limited to **5 requests per user per minute** per voucher.
+        A user can only claim a voucher once. Safe under concurrent load — 20 simultaneous requests for a voucher with `max_uses: 1` will result in exactly 1 success.
+      parameters:
+        - $ref: '#/components/parameters/VoucherCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClaimVoucherRequest'
+            example:
+              user_id: user-123
+      responses:
+        "201":
+          description: Voucher claimed
+          headers:
+            X-Request-ID:
+              schema:
+                type: string
+              description: Unique request identifier for tracing
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/ClaimVoucherResponse'
+              example:
+                code: 201
+                message: success
+                data:
+                  user_id: user-123
+                  code: DISKON50K
+                  status: CLAIMED
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "409":
+          $ref: '#/components/responses/Conflict'
+        "422":
+          $ref: '#/components/responses/UnprocessableEntity'
+        "429":
+          $ref: '#/components/responses/TooManyRequests'
+        "500":
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/vouchers/{code}/claims:
+    get:
+      tags: [Vouchers]
+      summary: List claims for a voucher
+      parameters:
+        - $ref: '#/components/parameters/VoucherCode'
+        - name: page
+          in: query
+          description: Page number (1-based)
+          schema:
+            type: integer
+            default: 1
+            minimum: 1
+        - name: limit
+          in: query
+          description: Page size
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+        - name: status
+          in: query
+          description: Filter by claim status (case-insensitive)
+          schema:
+            type: string
+            enum: [claimed, redeemed]
+      responses:
+        "200":
+          description: Paginated list of claims
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/PaginatedClaims'
+              example:
+                code: 200
+                message: success
+                data:
+                  data:
+                    - id: 7
+                      voucher_id: 1
+                      user_id: user-123
+                      status: REDEEMED
+                      original_amount: 150000
+                      discount_applied: 50000
+                      final_amount: 100000
+                      claimed_at: "2026-04-26T10:05:00Z"
+                      redeemed_at: "2026-04-26T10:10:00Z"
+                  page: 1
+                  limit: 20
+                  total: 1
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "500":
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/v1/vouchers/{code}/redeem:
+    post:
+      tags: [Vouchers]
+      summary: Redeem a claimed voucher
+      description: |
+        A claim can only be redeemed once. Any subsequent call after a successful redeem returns `409 Conflict`.
+
+        Discount calculation:
+        - `flat`: `discount_applied = min(discount_value, transaction_amount)`
+        - `percent`: `discount_applied = transaction_amount × discount_value / 100`
+      parameters:
+        - $ref: '#/components/parameters/VoucherCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RedeemVoucherRequest'
+            example:
+              user_id: user-123
+              transaction_amount: 150000
+      responses:
+        "200":
+          description: Redemption result
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/RedeemResult'
+              example:
+                code: 200
+                message: success
+                data:
+                  original_amount: 150000
+                  discount_applied: 50000
+                  final_amount: 100000
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "404":
+          $ref: '#/components/responses/NotFound'
+        "409":
+          $ref: '#/components/responses/Conflict'
+        "422":
+          $ref: '#/components/responses/UnprocessableEntity'
+        "500":
+          $ref: '#/components/responses/InternalServerError'
+
+components:
+  parameters:
+    VoucherCode:
+      name: code
+      in: path
+      required: true
+      description: Voucher code
+      schema:
+        type: string
+      example: DISKON50K
+
+  schemas:
+    Envelope:
+      type: object
+      properties:
+        code:
+          type: integer
+          example: 200
+        message:
+          type: string
+          example: success
+        data:
+          nullable: true
+
+    CreateVoucherResponse:
+      type: object
+      properties:
+        code:
+          type: string
+          example: DISKON50K
+        discount_type:
+          type: string
+          enum: [flat, percent]
+        discount_value:
+          type: number
+          example: 50000
+        max_uses:
+          type: integer
+          example: 100
+        expires_at:
+          type: string
+          format: date-time
+        min_transaction_amount:
+          type: number
+          example: 200000
+
+    ClaimVoucherResponse:
+      type: object
+      properties:
+        user_id:
+          type: string
+          example: user-123
+        code:
+          type: string
+          example: DISKON50K
+        status:
+          type: string
+          enum: [CLAIMED]
+          example: CLAIMED
+
+    CreateVoucherRequest:
+      type: object
+      required: [code, discount_type, discount_value, max_uses, expires_at, min_transaction_amount]
+      properties:
+        code:
+          type: string
+          example: DISKON50K
+        discount_type:
+          type: string
+          enum: [flat, percent]
+          description: "`flat` deducts a fixed amount; `percent` deducts a percentage (0–100)"
+        discount_value:
+          type: number
+          example: 50000
+        max_uses:
+          type: integer
+          minimum: 1
+          example: 100
+        expires_at:
+          type: string
+          format: date-time
+          example: "2026-12-31T23:59:59Z"
+        min_transaction_amount:
+          type: number
+          minimum: 0
+          example: 200000
+
+    Voucher:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        code:
+          type: string
+          example: DISKON50K
+        discount_type:
+          type: string
+          enum: [flat, percent]
+        discount_value:
+          type: number
+          example: 50000
+        max_uses:
+          type: integer
+          example: 100
+        claim_count:
+          type: integer
+          example: 42
+        remaining:
+          type: integer
+          nullable: true
+          example: 58
+        expires_at:
+          type: string
+          format: date-time
+        min_transaction_amount:
+          type: number
+          example: 200000
+        created_at:
+          type: string
+          format: date-time
+
+    ClaimVoucherRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id:
+          type: string
+          example: user-123
+
+    Claim:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 7
+        voucher_id:
+          type: integer
+          example: 1
+        user_id:
+          type: string
+          example: user-123
+        status:
+          type: string
+          enum: [CLAIMED, REDEEMED]
+        original_amount:
+          type: number
+          nullable: true
+          example: null
+        discount_applied:
+          type: number
+          nullable: true
+          example: null
+        final_amount:
+          type: number
+          nullable: true
+          example: null
+        claimed_at:
+          type: string
+          format: date-time
+        redeemed_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+
+    PaginatedClaims:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Claim'
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          example: 42
+
+    RedeemVoucherRequest:
+      type: object
+      required: [user_id, transaction_amount]
+      properties:
+        user_id:
+          type: string
+          example: user-123
+        transaction_amount:
+          type: number
+          minimum: 0.01
+          example: 150000
+
+    RedeemResult:
+      type: object
+      properties:
+        original_amount:
+          type: number
+          example: 150000
+        discount_applied:
+          type: number
+          example: 50000
+        final_amount:
+          type: number
+          example: 100000
+
+    VoucherSummary:
+      type: object
+      properties:
+        code:
+          type: string
+          example: DISKON50K
+        total_claims:
+          type: integer
+          example: 80
+        total_redemptions:
+          type: integer
+          example: 55
+        total_discount_granted:
+          type: number
+          example: 2750000
+        avg_transaction_amount:
+          type: number
+          example: 350000
+
+    Error:
+      type: object
+      properties:
+        code:
+          type: integer
+        message:
+          type: string
+
+  responses:
+    BadRequest:
+      description: Malformed JSON or missing required fields
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 400
+            message: invalid request body
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 404
+            message: voucher code not found
+
+    Conflict:
+      description: Conflict with existing state
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            duplicate_code:
+              summary: Voucher code already exists
+              value:
+                code: 409
+                message: voucher code already exists
+            already_claimed:
+              summary: User already claimed this voucher
+              value:
+                code: 409
+                message: already claimed
+            already_redeemed:
+              summary: Voucher already redeemed
+              value:
+                code: 409
+                message: already redeemed
+
+    UnprocessableEntity:
+      description: Business rule violation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            expired:
+              summary: Voucher expired
+              value:
+                code: 422
+                message: voucher expired
+            max_uses:
+              summary: Max uses reached
+              value:
+                code: 422
+                message: max uses reached
+            below_min:
+              summary: Below minimum transaction amount
+              value:
+                code: 422
+                message: below minimum transaction amount
+
+    TooManyRequests:
+      description: Rate limit exceeded (5 requests/user/min on claim endpoint)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 429
+            message: rate limit exceeded
+
+    InternalServerError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 500
+            message: internal server error

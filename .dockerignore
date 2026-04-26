@@ -1,0 +1,10 @@
+.git
+.claude
+data/
+*.md
+*.pdf
+*_test.go
+.gitignore
+config.yml
+Dockerfile
+docker-compose.yml

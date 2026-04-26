@@ -1,0 +1,21 @@
+app:
+  name: promo-engine
+  mode: development
+  port: 8080
+  log_dir: data/logs/
+  log_level: info
+  docs_user: admin
+  docs_password: admin
+
+db:
+  migrate_path: ""
+  migrate_version: 0 # 0 = migrate all, N = migrate to step N only
+  host: localhost
+  port: 5432
+  username: postgres
+  password: ""
+  db_name: promo_engine
+  ssl_mode: disable
+  conn_min: 10
+  conn_max: 100
+  conn_lifetime: 300
